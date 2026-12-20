@@ -124,3 +124,59 @@ def test_restore_committed_exit_without_duplicate_action():
     assert (run.path / "events.jsonl").read_bytes() == before
     manifest = json.loads((run.path / "manifest.json").read_text())
     assert manifest["recovery_count"] == 1
+
+
+def test_stale_handles_cannot_overwrite_a_finished_run():
+    run = Run(generate(101), "coverage_route", max_actions=2)
+    stale = Run.restore(run.id)
+    assert Run.restore(run.id).execute()["status"] == "failed"
+    before = {p: p.read_bytes() for p in run.path.glob("*") if p.is_file()}
+    for handle in (stale, run):
+        with pytest.raises(ValueError):
+            handle.execute()
+    assert before == {p: p.read_bytes() for p in run.path.glob("*") if p.is_file()}
+
+
+@pytest.mark.parametrize(
+    "tail",
+    [b'{"sequence":1}', b'{"x":1,"x":1}\n', b'\xff\n', b"x" * 4_000_001],
+    ids=["truncated", "duplicate-key", "invalid-utf8", "oversized"],
+)
+def test_replay_stops_before_invalid_record(tail):
+    run = Run(generate(101), "coverage_route", max_actions=2)
+    run.execute()
+    path = run.path / "events.jsonl"
+    prefix = path.read_bytes().splitlines(keepends=True)[0]
+    path.write_bytes(prefix + tail)
+    result = replay(run.id)
+    assert result["status"] == "partial" and result["errors"]
+    assert result["events"] == run.events[:1]
+    assert result["ledger"]["actions"] == 1
+    assert path.read_bytes() == prefix + tail
+
+
+def test_batch_audit_keeps_valid_costs_and_continues_after_missing_run(monkeypatch, capsys):
+    import sys
+
+    from rf_searchlab.cli import main
+    from rf_searchlab.evaluation import ledger
+
+    run = Run(generate(101), "coverage_route", max_actions=4)
+    run.execute()
+    bad = run.events[-1]
+    bad["response"]["virtual_time_s"] += 1
+    path = run.path / "events.jsonl"
+    path.write_text("".join(json.dumps(e) + "\n" for e in run.events))
+    monkeypatch.setattr(sys, "argv", ["rf-searchlab", "audit", "--run-id", "0" * 32, run.id])
+    assert main() == 1
+    missing, partial = json.loads(capsys.readouterr().out)
+    assert missing["status"] == "unreadable"
+    assert partial["status"] == "partial" and "events" not in partial
+    assert partial["ledger"] == ledger(run.events[:-1])
+
+
+def test_completed_replay_requires_exit():
+    run = Run(generate(101), "coverage_route", max_actions=2)
+    run.execute()
+    run.status("completed")
+    assert replay(run.id)["status"] == "partial"
