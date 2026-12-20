@@ -39,6 +39,8 @@ def main():
     for name in ["replay", "report", "resume-run"]:
         p = sub.add_parser(name)
         p.add_argument("--run-id", required=True)
+    p = sub.add_parser("audit", help="Audit one or more offline run logs without loading the simulator")
+    p.add_argument("--run-id", nargs="+", required=True)
     p = sub.add_parser("benchmark")
     p.add_argument("--suite", choices=["smoke", "regression", "stress"], default="smoke")
     p.add_argument("--limit", type=int)
@@ -121,13 +123,23 @@ def main():
             metrics = run.execute()
             print(json.dumps(metrics, ensure_ascii=False, indent=2))
             return 0 if metrics["status"] == "completed" else 1
-        elif args.command == "replay":
+        elif args.command in ("replay", "audit"):
             from rf_searchlab.evaluation import replay
 
-            result = replay(args.run_id)
-            result["event_count"] = len(result.pop("events"))
-            print(json.dumps(result, ensure_ascii=False, indent=2))
-            return 1 if result["status"] == "partial" else 0
+            batch = args.command == "audit"
+            results = []
+            for run_id in args.run_id if batch else [args.run_id]:
+                try:
+                    result = replay(run_id, include_events=False)
+                    del result["events"]
+                    result["event_count"] = result["ledger"]["actions"]
+                except (OSError, ValueError, KeyError, TypeError) as exc:
+                    if not batch:
+                        raise
+                    result = dict(run_id=run_id, status="unreadable", errors=[str(exc)])
+                results.append(result)
+            print(json.dumps(results if batch else results[0], ensure_ascii=False, indent=2))
+            return int(any(row["status"] in ("partial", "unreadable") for row in results))
         elif args.command == "resume-run":
             from rf_searchlab.application import Run
 

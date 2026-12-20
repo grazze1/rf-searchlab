@@ -146,10 +146,16 @@ class Run:
         if self._restored:
             from rf_searchlab.recovery import reconstruct
 
+            # Another worker may have finished between restore() and lock acquisition.
+            current = self.restore(self.id)
+            if current.manifest != self.manifest:
+                raise ValueError("Run changed since restore")
             self.events, env, policy, pending, planning = reconstruct(self)
             self.manifest["recovery_count"] = self.manifest.get("recovery_count", 0) + 1
             self.manifest["resumed_at"] = datetime.now().astimezone().isoformat()
         else:
+            if read_json(self.path / "manifest.json") != self.manifest:
+                raise ValueError("Run changed since creation")
             env = Simulator(self.truth, self.error_mode, self.observation_model)
             policy = PublicPolicy(self.strategy)
             pending = None
@@ -160,6 +166,7 @@ class Run:
             if self.events and self.events[-1]["action"]["path"] == "/exit":
                 if not policy.complete() or not env.score()["all_cleared"]:
                     raise ValueError("Committed exit lacks completed task evidence")
+                atomic_json(self.path / "pending.json", None)
                 self.status("completed")
             for i in range(len(self.events), self.max_actions + 3):
                 if self.manifest["status"] == "completed":
