@@ -137,7 +137,11 @@ def test_stale_handles_cannot_overwrite_a_finished_run():
     assert before == {p: p.read_bytes() for p in run.path.glob("*") if p.is_file()}
 
 
-@pytest.mark.parametrize("tail", [b'{"sequence":1}', b'{"x":1,"x":1}\n', b'\xff\n', b"x" * 4_000_001])
+@pytest.mark.parametrize(
+    "tail",
+    [b'{"sequence":1}', b'{"x":1,"x":1}\n', b'\xff\n', b"x" * 4_000_001],
+    ids=["truncated", "duplicate-key", "invalid-utf8", "oversized"],
+)
 def test_replay_stops_before_invalid_record(tail):
     run = Run(generate(101), "coverage_route", max_actions=2)
     run.execute()
