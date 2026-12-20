@@ -11,6 +11,7 @@
 - **自主搜索**：全向信号环境的覆盖路线与共享测点策略；混合信号环境的可见性、服务巡游与证据驱动停止策略。
 - **任务管理**：暂停、继续、取消、进程中断恢复、幂等动作、独立虚拟时间账本。
 - **实验与回放**：固定场景配对比较、逐动作时间轴、自动播放、评分真值图层、CSV/JSON/Markdown 导出。
+- **离线批量核算**：用 [`audit`](#离线批量核算) 一次核对多个任务的移动距离和各项耗时，无需重新运行仿真。
 
 ## 快速开始
 
@@ -54,6 +55,21 @@ rf-searchlab resume-run --run-id <interrupted-run-id>
 ```
 
 `locate` 和 `plan` 的输出目录必须位于当前工作空间内且尚不存在。已有输出不会被覆盖。
+
+### 离线批量核算
+
+在项目根目录打开 PowerShell，运行两次合成实验，再把两个任务的 `run_id` 一起传给 `audit`。已有任务也可以直接使用 `runs/` 下的任务目录名。
+
+```powershell
+$cli = ".\.venv\Scripts\rf-searchlab.exe"
+$first = & $cli run --seed 101 --count 3 | ConvertFrom-Json
+$second = & $cli run --seed 102 --count 3 | ConvertFrom-Json
+& $cli audit --run-id $first.run_id $second.run_id
+```
+
+`audit` 仅读取任务清单和事件日志，按输入顺序返回 JSON 数组。查看每项的 `ledger.movement_m`（移动距离，米）和 `ledger.total_s`（累计虚拟时间，秒）即可比较两次实验。
+
+如果 `status` 为 `partial`，统计只覆盖已核验的记录，不能当作整次任务的结果。文件无法读取时会标为 `unreadable`，其余任务仍会继续核算。出现任一情况时，命令的退出码为 1。详见[离线批量核算说明](docs/USER_GUIDE.md#离线批量核算)。
 
 ## 目录
 
